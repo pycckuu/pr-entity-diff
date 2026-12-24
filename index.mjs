@@ -1,6 +1,6 @@
 import { appendFile, readFile } from 'node:fs/promises';
-import { collect } from './diff.mjs';
-import { commentMarker, github, HttpError, isCurrent, publish, snapshot } from './github.mjs';
+import { collect, filterFiles } from './diff.mjs';
+import { commentMarker, github, HttpError, publish, snapshot } from './github.mjs';
 import { formatReport } from './report.mjs';
 import { runSem } from './sem.mjs';
 
@@ -18,14 +18,10 @@ async function main() {
     const event = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
     const target = snapshot(env.GITHUB_REPOSITORY, event.number, event.pull_request);
     const api = github(env['INPUT_GITHUB-TOKEN']);
-    const prPath = `/repos/${target.repo}/pulls/${target.number}`;
-    stage = 'Read the current pull request';
-    if (!isCurrent(await api(prPath), target)) {
-      warn('Skipped because the pull request changed or closed');
-      return;
-    }
+    stage = 'Read the exclude input (see Exclude paths in the README)';
+    const include = filterFiles(env.INPUT_EXCLUDE);
     stage = 'Collect changed files';
-    const input = await collect(api, target, env.INPUT_EXCLUDE);
+    const input = await collect(api, target, include);
     stage = 'Run sem in Docker (check Linux, Docker, the pinned download and processing limits)';
     const result = await runSem(input.files);
     stage = 'Format the entity report';

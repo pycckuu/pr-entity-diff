@@ -34,6 +34,12 @@ function execute(command, args, options, input) {
   });
 }
 
+// sem drops or relabels entities when a file is renamed. Compare both versions under the new path.
+export function semInput(files) {
+  return JSON.stringify(files.map(file => file.status === 'renamed'
+    ? { ...file, status: 'modified', oldFilePath: null } : file));
+}
+
 function cleanEnv(dir) {
   const path = ['/usr/local/bin', '/usr/bin', '/bin'].join(delimiter);
   return { PATH: path, HOME: dir, TMPDIR: dir, DO_NOT_TRACK: '1', GIT_CEILING_DIRECTORIES: dir };
@@ -73,7 +79,7 @@ export async function runSem(files) {
       '--env', 'HOME=/tmp', '--env', 'DO_NOT_TRACK=1', '--env', 'SEM_CLOUD=0',
       '--workdir', '/tmp', '--mount', `type=bind,source=${binary},target=/sem,readonly`,
       '--entrypoint', '/sem', IMAGE, 'diff', '--stdin', '--format', 'json'
-    ], { ...options, timeout: 120_000 }, JSON.stringify(files));
+    ], { ...options, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 }, semInput(files));
     return JSON.parse(stdout.toString('utf8'));
   } finally {
     if (dockerStarted) {

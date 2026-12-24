@@ -28,6 +28,23 @@ function lineLink(target, ref, path, start, end) {
   return ` ([line ${start}](https://github.com/${target.repo}/blob/${ref}/${encodePath(path)}#L${start}${range}))`;
 }
 
+// sem also reports removed exports, attributes and indentation as non-structural.
+// Call a change formatting only when the code matches without comments and spacing.
+function sameCode(path, before, after) {
+  if (typeof before !== 'string' || typeof after !== 'string') return false;
+  const comments = /\.(?:pyi?|rb|exs?)$/i.test(path) ? /#.*/g
+    : /\.lua$/i.test(path) ? /--.*/g : /\/\*[\s\S]*?(?:\*\/|$)|\/\/.*/g;
+  const indented = /\.(?:pyi?|scala)$/i.test(path);
+  const normalize = text => {
+    const lines = text.replace(comments, '').split('\n').filter(line => line.trim());
+    const widths = indented ? lines.map(line => line.search(/\S/)) : [];
+    const levels = [...new Set(widths)].sort((a, b) => a - b);
+    const code = lines.join('\n').trim().replace(/\s+/g, ' ').replace(/(?<!\w) | (?!\w)/g, '');
+    return widths.map(width => levels.indexOf(width)).join() + '\n' + code;
+  };
+  return normalize(before) === normalize(after);
+}
+
 export function formatReport(target, input, result) {
   if (!Array.isArray(result.changes) || !Array.isArray(result.binaryChanges)) {
     throw new Error('Invalid sem report');
@@ -46,7 +63,8 @@ export function formatReport(target, input, result) {
     }
     const renamed = typeof change.oldEntityName === 'string' && change.oldEntityName &&
       change.oldEntityName !== change.entityName;
-    const textOnly = !renamed && change.changeType === 'modified' && change.structuralChange === false;
+    const textOnly = !renamed && change.changeType === 'modified' && change.structuralChange === false &&
+      sameCode(file.filePath, change.beforeContent, change.afterContent);
     const removed = change.changeType === 'deleted';
     const path = removed ? (file.oldFilePath ?? file.filePath) : file.filePath;
     const link = lineLink(target, removed ? input.merge : target.head, path,

@@ -19,12 +19,18 @@ function validPath(path) {
 export function filterFiles(spec = '') {
   if (spec.length > 4096) throw new Error('Exclude input is too long');
   const patterns = spec.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (patterns.length > 32 || patterns.some(pattern => /[^\p{L}\p{N} .*?_/\-]/u.test(pattern) ||
+  if (patterns.length > 32 || patterns.some(pattern => /[^\p{L}\p{N} .*?_/@+\-]/u.test(pattern) ||
       pattern.length > 128 || (pattern.match(/\*/g) ?? []).length > 8)) {
     throw new Error('Invalid exclude glob');
   }
   return path => extensions.has(posix.extname(path).toLowerCase()) &&
     !generated.test(path) && !patterns.some(pattern => posix.matchesGlob(path, pattern));
+}
+
+// Go defines this marker: https://go.dev/s/generatedcode
+function generatedGo(path, content) {
+  return /\.go$/i.test(path) &&
+    /^\/\/ Code generated .* DO NOT EDIT\.\r?$/m.test(content.split(/^package\s/m, 1)[0]);
 }
 
 class SkippedFile extends Error {}
@@ -85,9 +91,8 @@ function reader(api, repo) {
   };
 }
 
-export async function collect(api, target, exclude) {
+export async function collect(api, target, include = filterFiles()) {
   const { repo, base, head } = target;
-  const include = filterFiles(exclude);
   const comparison = await api(`/repos/${repo}/compare/${base}...${head}?per_page=1`);
   const merge = comparison.merge_base_commit?.sha;
   if (!sha(merge) || !Array.isArray(comparison.files)) throw new Error('Invalid GitHub comparison');
@@ -120,6 +125,10 @@ export async function collect(api, target, exclude) {
     try {
       const beforeContent = before ? await read(merge, old) : null;
       const afterContent = after ? await read(head, path) : null;
+      if ((!before || generatedGo(old, beforeContent)) && (!after || generatedGo(path, afterContent))) {
+        stats.excluded++;
+        continue;
+      }
       const status = !before ? 'added' : !after ? 'deleted' : renamed ? 'renamed' : 'modified';
       // Parse both languages at their own paths when a rename changes the extension.
       const changes = status === 'renamed' && posix.extname(old) !== posix.extname(path) ? [
