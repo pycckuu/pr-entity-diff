@@ -1,0 +1,73 @@
+# PR Entity Diff
+
+See which functions, classes and types a pull request adds, changes, removes or renames. The action updates one comment per pull request and workflow job. Entries link to source lines at the analyzed commit.
+
+## Install
+
+Create `.github/workflows/entity-diff.yml` in your repository.
+
+```yaml
+name: PR Entity Diff
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-entity-diff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  entity-diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: pycckuu/pr-entity-diff@v1.0.0
+```
+
+Use a GitHub-hosted Linux x64 or arm64 runner with Docker. The action uses the repository's `GITHUB_TOKEN`. It reads files with `contents: read` and writes the comment with `pull-requests: write`. If GitHub grants a read-only token, the report is available in the job summary. GitHub may require approval before running fork workflows.
+
+To enable fork comments, change the trigger to `pull_request_target` if your [GitHub policy permits it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target). Keep this a dedicated job using trusted workflow steps with only the permissions above. Never check out or run code from the PR in this job. For immutable action pinning, use the full commit SHA shown on the release.
+
+## Example
+
+**Named changes**
+
+`src/inventory.ts`
+
+- Added function `listItems` (line 13)
+- Renamed type `Item` → `InventoryItem` (line 5)
+- Removed class `LegacyInventory` (line 21 in the previous version)
+
+Formatting and comment changes appear in their own section when the parser recognizes them.
+
+## Exclude paths
+
+Add one optional input to the action step.
+
+```yaml
+        with:
+          exclude: |
+            examples/**
+            **/*.fixture.ts
+```
+
+Patterns match repository-relative, case-sensitive paths. Use `*` for one path segment, `**` across directories and `?` for one character. The action already filters unsupported extensions, lockfiles, common generated file names and generated directories.
+
+## How it works
+
+The action uses GitHub's REST API to compare the PR head with its merge base. It reads blob data at fixed commits. [sem](https://github.com/Ataraxy-Labs/sem) analyzes the files in a read-only Docker container with no network. The action checks the archive's pinned SHA-256 before extraction and pins the container image by digest. The container receives file text on standard input and has no access to the repository token, the workspace or the runner's Docker socket. GitHub stores the report in the job summary and PR comment.
+
+## Limits
+
+- GitHub returns at most 300 files. The action analyzes up to 80 file inputs, up to 192 KiB per side and 4 MiB of JSON in total. Additional API, parser and report limits keep each run bounded.
+- The action reads regular UTF-8 code files. It filters binary files, symlinks, submodules and generic text chunks. The first release covers C, C++, C#, Dart, Elixir, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TypeScript and Zig.
+- Renames follow GitHub's file detection and sem's entity detection. A rename across extensions is analyzed as a removal and an addition. A parser can miss names in incomplete or unsupported syntax.
+- If the pull request changes while the action is running, rerun it on the new revision. API, download and parser failures produce a warning so other checks can continue.
+
+## Development
+
+Run `node --test` with Node.js 24.

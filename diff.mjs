@@ -1,0 +1,136 @@
+import { posix } from 'node:path';
+import { HttpError, sha } from './github.mjs';
+
+export const MAX_FILES = 80;
+export const MAX_FILE_BYTES = 192 * 1024;
+const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+const extensions = new Set((
+  '.ts .tsx .mts .cts .js .jsx .mjs .cjs .es6 .py .pyi .go .rs .java .c .h .cpp .cc .cxx ' +
+  '.hpp .hh .hxx .rb .cs .php .swift .kt .kts .dart .scala .zig .lua .ex .exs'
+).split(' '));
+const generated = /(?:^|\/)(?:vendor|node_modules|dist|build|generated|__generated__)(?:\/|$)|(?:\.min|\.gen|\.generated|\.g)\.[^/]+$|(?:_generated\.go|\.pb\.go|_pb2\.py|\.designer\.cs|\.lock(?:\.json)?|(?:^|\/)go\.sum)$/i;
+
+function validPath(path) {
+  return typeof path === 'string' && path.length <= 2048 &&
+    path.split('/').every(part => part && part !== '.' && part !== '..' && !part.includes('\0'));
+}
+
+export function filterFiles(spec = '') {
+  if (spec.length > 4096) throw new Error('Exclude input is too long');
+  const patterns = spec.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (patterns.length > 32 || patterns.some(pattern => /[^\p{L}\p{N} .*?_/\-]/u.test(pattern) ||
+      pattern.length > 128 || (pattern.match(/\*/g) ?? []).length > 8)) {
+    throw new Error('Invalid exclude glob');
+  }
+  return path => extensions.has(posix.extname(path).toLowerCase()) &&
+    !generated.test(path) && !patterns.some(pattern => posix.matchesGlob(path, pattern));
+}
+
+class SkippedFile extends Error {}
+
+function reader(api, repo) {
+  const trees = new Map();
+  let requests = 0;
+  let entries = 0;
+  async function fileAt(ref, path) {
+    const parts = path.split('/');
+    if (parts.length > 24) throw new SkippedFile();
+    let tree = ref;
+    for (const [index, part] of parts.entries()) {
+      if (!trees.has(tree)) {
+        if (++requests > 500) throw new SkippedFile();
+        const result = await api(`/repos/${repo}/git/trees/${tree}`);
+        if (!Array.isArray(result.tree) || result.truncated ||
+            entries + result.tree.length > 150_000) {
+          trees.set(tree, null);
+        } else {
+          entries += result.tree.length;
+          trees.set(tree, new Map(result.tree.map(({ path, sha, type, mode, size }) =>
+            [path, { sha, type, mode, size }])));
+        }
+      }
+      const entry = trees.get(tree)?.get(part);
+      if (!entry || !sha(entry.sha)) throw new SkippedFile();
+      if (index === parts.length - 1 && entry.type === 'blob') {
+        return entry;
+      }
+      if (entry.type !== 'tree') throw new SkippedFile();
+      tree = entry.sha;
+    }
+    throw new SkippedFile();
+  }
+  return async (ref, path) => {
+    const entry = await fileAt(ref, path);
+    if (!['100644', '100755'].includes(entry.mode) || !Number.isSafeInteger(entry.size) ||
+        entry.size < 0 || entry.size > MAX_FILE_BYTES) throw new SkippedFile();
+    if (++requests > 500) throw new SkippedFile();
+    const blob = await api(`/repos/${repo}/git/blobs/${entry.sha}`);
+    if (blob.encoding !== 'base64' || typeof blob.content !== 'string') throw new SkippedFile();
+    const data = Buffer.from(blob.content, 'base64');
+    if (data.length !== entry.size || data.includes(0)) throw new SkippedFile();
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+    } catch {
+      throw new SkippedFile();
+    }
+  };
+}
+
+export async function collect(api, target, exclude) {
+  const { repo, base, head } = target;
+  const include = filterFiles(exclude);
+  const comparison = await api(`/repos/${repo}/compare/${base}...${head}?per_page=1`);
+  const merge = comparison.merge_base_commit?.sha;
+  if (!sha(merge) || !Array.isArray(comparison.files)) throw new Error('Invalid GitHub comparison');
+  const read = reader(api, repo);
+  const files = [];
+  const stats = { excluded: 0, skipped: 0, limited: 0, fileListCapped: comparison.files.length >= 300 };
+  let inputBytes = 2;
+  for (const file of comparison.files.slice(0, 300)) {
+    const path = file.filename;
+    const renamed = file.status === 'renamed';
+    const old = renamed ? file.previous_filename : path;
+    if (!validPath(path) || !validPath(old)) {
+      stats.skipped++;
+      continue;
+    }
+    const before = !['added', 'copied'].includes(file.status) && include(old);
+    const after = file.status !== 'removed' && include(path);
+    if (!before && !after) {
+      stats.excluded++;
+      continue;
+    }
+    if (files.length >= MAX_FILES || inputBytes >= MAX_INPUT_BYTES) {
+      stats.limited++;
+      continue;
+    }
+    if (!['added', 'copied', 'removed', 'modified', 'renamed', 'changed'].includes(file.status)) {
+      stats.skipped++;
+      continue;
+    }
+    try {
+      const beforeContent = before ? await read(merge, old) : null;
+      const afterContent = after ? await read(head, path) : null;
+      const status = !before ? 'added' : !after ? 'deleted' : renamed ? 'renamed' : 'modified';
+      // Parse both languages at their own paths when a rename changes the extension.
+      const changes = status === 'renamed' && posix.extname(old) !== posix.extname(path) ? [
+        { filePath: old, status: 'deleted', beforeContent, afterContent: null },
+        { filePath: path, status: 'added', beforeContent: null, afterContent }
+      ] : [
+        { filePath: after ? path : old, status, oldFilePath: status === 'renamed' ? old : null,
+          beforeContent, afterContent }
+      ];
+      const bytes = Buffer.byteLength(JSON.stringify(changes)) - 1;
+      if (files.length + changes.length > MAX_FILES || inputBytes + bytes > MAX_INPUT_BYTES) {
+        stats.limited++;
+        continue;
+      }
+      files.push(...changes);
+      inputBytes += bytes;
+    } catch (error) {
+      if (!(error instanceof SkippedFile) && !(error instanceof HttpError && error.status === 404)) throw error;
+      stats.skipped++;
+    }
+  }
+  return { files, merge, stats };
+}

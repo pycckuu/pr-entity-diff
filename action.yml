@@ -1,0 +1,16 @@
+name: PR Entity Diff
+description: See which functions, classes and types changed in a pull request.
+author: Igor Markelov
+branding:
+  icon: code
+  color: blue
+inputs:
+  github-token:
+    description: Use the repository GITHUB_TOKEN.
+    default: ${{ github.token }}
+  exclude:
+    description: Extra glob patterns to skip, one per line.
+    required: false
+runs:
+  using: node24
+  main: index.mjs
