@@ -4,6 +4,7 @@ import { HttpError, sha } from './github.mjs';
 export const MAX_FILES = 80;
 export const MAX_FILE_BYTES = 192 * 1024;
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+export const MAX_SOURCE_REQUESTS = 120;
 const extensions = new Set((
   '.ts .tsx .mts .cts .js .jsx .mjs .cjs .es6 .py .pyi .go .rs .java .c .h .cpp .cc .cxx ' +
   '.hpp .hh .hxx .rb .cs .php .swift .kt .kts .dart .scala .zig .lua .ex .exs'
@@ -27,19 +28,25 @@ export function filterFiles(spec = '') {
 }
 
 class SkippedFile extends Error {}
+class SourceLimit extends Error {}
 
 function reader(api, repo) {
   const trees = new Map();
+  const blobs = new Map();
   let requests = 0;
   let entries = 0;
+  function get(path) {
+    if (requests >= MAX_SOURCE_REQUESTS) throw new SourceLimit();
+    requests++;
+    return api(`/repos/${repo}/git/${path}`);
+  }
   async function fileAt(ref, path) {
     const parts = path.split('/');
     if (parts.length > 24) throw new SkippedFile();
     let tree = ref;
     for (const [index, part] of parts.entries()) {
       if (!trees.has(tree)) {
-        if (++requests > 500) throw new SkippedFile();
-        const result = await api(`/repos/${repo}/git/trees/${tree}`);
+        const result = await get(`trees/${tree}`);
         if (!Array.isArray(result.tree) || result.truncated ||
             entries + result.tree.length > 150_000) {
           trees.set(tree, null);
@@ -63,13 +70,15 @@ function reader(api, repo) {
     const entry = await fileAt(ref, path);
     if (!['100644', '100755'].includes(entry.mode) || !Number.isSafeInteger(entry.size) ||
         entry.size < 0 || entry.size > MAX_FILE_BYTES) throw new SkippedFile();
-    if (++requests > 500) throw new SkippedFile();
-    const blob = await api(`/repos/${repo}/git/blobs/${entry.sha}`);
+    if (blobs.has(entry.sha)) return blobs.get(entry.sha);
+    const blob = await get(`blobs/${entry.sha}`);
     if (blob.encoding !== 'base64' || typeof blob.content !== 'string') throw new SkippedFile();
     const data = Buffer.from(blob.content, 'base64');
     if (data.length !== entry.size || data.includes(0)) throw new SkippedFile();
     try {
-      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+      const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
+      blobs.set(entry.sha, content);
+      return content;
     } catch {
       throw new SkippedFile();
     }
@@ -128,6 +137,10 @@ export async function collect(api, target, exclude) {
       files.push(...changes);
       inputBytes += bytes;
     } catch (error) {
+      if (error instanceof SourceLimit) {
+        stats.limited++;
+        continue;
+      }
       if (!(error instanceof SkippedFile) && !(error instanceof HttpError && error.status === 404)) throw error;
       stats.skipped++;
     }

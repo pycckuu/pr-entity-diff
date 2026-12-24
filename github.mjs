@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 export const repoName = value => typeof value === 'string' &&
   /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(value) && !/\/\.{1,2}$/.test(value);
@@ -59,6 +61,13 @@ export function snapshot(repo, number, pr) {
 
 export function isCurrent(pr, target) {
   return pr.state === 'open' && pr.base?.sha === target.base && pr.head?.sha === target.head;
+}
+
+export function commentMarker(workflowRef = '', job = '') {
+  const delimiter = workflowRef.indexOf('@refs/');
+  const workflow = delimiter < 0 ? workflowRef : workflowRef.slice(0, delimiter);
+  const id = createHash('sha256').update(JSON.stringify([workflow, job])).digest('hex');
+  return `<!-- pr-entity-diff:${id} -->`;
 }
 
 export const BOT_ID = 41898282;

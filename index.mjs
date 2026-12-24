@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
 import { appendFile, readFile } from 'node:fs/promises';
 import { collect } from './diff.mjs';
-import { github, HttpError, isCurrent, publish, snapshot } from './github.mjs';
+import { commentMarker, github, HttpError, isCurrent, publish, snapshot } from './github.mjs';
 import { formatReport } from './report.mjs';
 import { runSem } from './sem.mjs';
 
@@ -34,9 +33,7 @@ async function main() {
     stage = 'Write the job summary';
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, report + '\n');
     stage = 'Update the pull request comment';
-    const workflow = (env.GITHUB_WORKFLOW_REF ?? '').split('@')[0];
-    const id = createHash('sha256').update(JSON.stringify([workflow, env.GITHUB_JOB])).digest('hex');
-    const marker = `<!-- pr-entity-diff:${id} -->`;
+    const marker = commentMarker(env.GITHUB_WORKFLOW_REF, env.GITHUB_JOB);
     const status = await publish(api, target, marker, report);
     if (status === 'stale') warn('Skipped comment because the pull request changed or closed');
     if (status === 'comment-limit') warn('Comment search limit reached. See the job summary');

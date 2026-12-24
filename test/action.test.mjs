@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { collect, filterFiles, MAX_FILES } from '../diff.mjs';
-import { BOT_ID, publish } from '../github.mjs';
+import { collect, filterFiles, MAX_FILES, MAX_SOURCE_REQUESTS } from '../diff.mjs';
+import { BOT_ID, commentMarker, publish } from '../github.mjs';
 import { formatReport } from '../report.mjs';
 import { verifyArchive } from '../sem.mjs';
 
@@ -83,7 +83,7 @@ test('discloses missing files and bounds a large PR', async () => {
     }
   });
   const result = await collect(api, target);
-  assert.equal(reads, MAX_FILES);
+  assert.equal(reads, 1);
   assert.equal(result.stats.limited, 300 - MAX_FILES);
   assert.equal(result.stats.fileListCapped, true);
   const changes = result.files.flatMap(file => [1, 2, 3].map(line => ({
@@ -93,6 +93,34 @@ test('discloses missing files and bounds a large PR', async () => {
   assert.match(report, /showing 160 of 240/);
   assert.match(report, /maximum of 300 files/);
   assert.match(report, /220 files beyond the processing limits/);
+});
+
+test('marks files omitted at the source API request limit', async () => {
+  const filenames = Array.from({ length: 75 }, (_, index) => `file-${index}.ts`);
+  const hash = value => String(value).padStart(40, 'a');
+  let reads = 0;
+  const api = async path => {
+    if (path === compare) {
+      return { merge_base_commit: { sha: merge }, files: filenames.map(filename => ({ filename, status: 'modified' })) };
+    }
+    reads++;
+    if (path === `${git}/trees/${merge}`) return { tree: filenames.map((name, i) => regular(name, hash(i))) };
+    if (path === `${git}/trees/${head}`) return { tree: filenames.map((name, i) => regular(name, hash(i + 100))) };
+    assert.match(path, /\/git\/blobs\//);
+    return { encoding: 'base64', content: 'YWJj' };
+  };
+  const result = await collect(api, target);
+  assert.equal(reads, MAX_SOURCE_REQUESTS);
+  assert.equal(result.files.length, (MAX_SOURCE_REQUESTS - 2) / 2);
+  assert.equal(result.stats.limited, filenames.length - result.files.length);
+});
+
+test('scopes comment markers to the workflow file and job across branches', () => {
+  const workflow = 'sample/repo/.github/workflows/report';
+  const original = commentMarker(workflow + '@one.yml@refs/heads/main', 'job');
+  assert.equal(original, commentMarker(workflow + '@one.yml@refs/heads/topic@refs/test', 'job'));
+  assert.notEqual(original, commentMarker(workflow + '@two.yml@refs/heads/main', 'job'));
+  assert.notEqual(original, commentMarker(workflow + '@one.yml@refs/heads/main', 'other-job'));
 });
 
 test('renders names as literals and builds safe source links', () => {

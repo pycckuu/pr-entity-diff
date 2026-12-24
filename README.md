@@ -63,7 +63,7 @@ The action uses GitHub's REST API to compare the PR head with its merge base. It
 
 ## Limits
 
-- GitHub returns at most 300 files. The action analyzes up to 80 file inputs, up to 192 KiB per side and 4 MiB of JSON in total. Additional API, parser and report limits keep each run bounded.
+- GitHub returns at most 300 files. The action analyzes up to 80 file inputs, up to 192 KiB per side and 4 MiB of JSON in total. Each run makes up to 120 source API requests. Additional parser and report limits keep each run bounded.
 - The action reads regular UTF-8 code files. It filters binary files, symlinks, submodules and generic text chunks. The first release covers C, C++, C#, Dart, Elixir, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TypeScript and Zig.
 - Renames follow GitHub's file detection and sem's entity detection. A rename across extensions is analyzed as a removal and an addition. A parser can miss names in incomplete or unsupported syntax.
 - If the pull request changes while the action is running, rerun it on the new revision. API, download and parser failures produce a warning so other checks can continue.
