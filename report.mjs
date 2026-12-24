@@ -6,6 +6,10 @@ const placeholders = new Set(['chunk', 'orphan', 'module-level', 'binary', 'file
 const MAX_ROWS = 160;
 const MAX_REPORT_BYTES = 56_000;
 
+function countOf(value, label) {
+  return `${value} ${label}${value === 1 ? '' : 's'}`;
+}
+
 function literal(value) {
   const clean = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '�')
     .replaceAll('`', 'ˋ').replaceAll('@', '＠');
@@ -57,7 +61,7 @@ export function formatReport(target, input, result) {
     if (textOnly) cosmetic++;
     else named++;
   }
-  let body = `## PR Entity Diff\n\nHead ${literal(target.head.slice(0, 12))} · ${named} named changes · ${cosmetic} formatting or comment changes\n`;
+  let body = `## PR Entity Diff\n\nHead ${literal(target.head.slice(0, 12))} · ${countOf(named, 'named change')} · ${countOf(cosmetic, 'formatting or comment change')}\n`;
   if (!named && !cosmetic) body += '\nNo changes to named entities found in the files analyzed.\n';
   let shown = 0;
   for (const [index, group] of groups.entries()) {
@@ -76,10 +80,10 @@ export function formatReport(target, input, result) {
   }
   const { excluded, skipped, limited, fileListCapped } = input.stats;
   const notes = [];
-  if (excluded) notes.push(`${excluded} filtered or unsupported files`);
-  if (skipped || result.binaryChanges.length) notes.push(`${skipped + result.binaryChanges.length} unavailable or non-text files`);
-  if (limited) notes.push(`${limited} files beyond the processing limits`);
-  if (hidden) notes.push(`${hidden} changes outside named entities`);
+  if (excluded) notes.push(`${countOf(excluded, 'filtered or unsupported file')}`);
+  if (skipped || result.binaryChanges.length) notes.push(`${countOf(skipped + result.binaryChanges.length, 'unavailable or non-text file')}`);
+  if (limited) notes.push(`${countOf(limited, 'file')} beyond the processing limits`);
+  if (hidden) notes.push(`${countOf(hidden, 'change')} outside named entities`);
   if (notes.length) body += `\nOmitted: ${notes.join('; ')}.\n`;
   if (fileListCapped) body += '\nGitHub returned its maximum of 300 files. Additional files may be missing.\n';
   if (shown < named + cosmetic) body += `\nReport limit: showing ${shown} of ${named + cosmetic} entries.\n`;
