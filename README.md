@@ -30,7 +30,7 @@ jobs:
 
 Use a GitHub-hosted Linux x64 or arm64 runner with Docker. The action uses the repository's `GITHUB_TOKEN`. It reads files with `contents: read` and writes the comment with `pull-requests: write`. If GitHub grants a read-only token, the report is available in the job summary. GitHub may require approval before running fork workflows.
 
-To enable fork comments, change the trigger to `pull_request_target` if your [GitHub policy permits it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target). Keep this a dedicated job using trusted workflow steps with only the permissions above. Never check out or run code from the PR in this job. For immutable action pinning, use the full commit SHA shown on the release.
+GitHub's default event policy blocks `pull_request_target` in public repositories. To enable fork comments, use that trigger only where your [GitHub policy permits it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target). Keep this a dedicated job using trusted workflow steps with only the permissions above. Never check out or run code from the PR in this job. For immutable action pinning, use the full commit SHA shown on the release.
 
 ## Example
 
