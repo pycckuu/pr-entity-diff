@@ -28,42 +28,63 @@ function lineLink(target, ref, path, start, end) {
   return ` ([line ${start}](https://github.com/${target.repo}/blob/${ref}/${encodePath(path)}#L${start}${range}))`;
 }
 
-const strings = String.raw`"{3}[\s\S]*?(?:"{3}|$)|'{3}[\s\S]*?(?:'{3}|$)|"(?:\\[\s\S]|[^"\\])*"?|\`(?:\\[\s\S]|[^\`\\])*\`?|`;
-const quoted = strings + String.raw`'(?:\\.|[^'\\\n])*'?`;
-const rustQuoted = String.raw`\b[bc]?r(?<hash>#*)"[\s\S]*?(?:"\k<hash>|$)|` + strings + String.raw`'(?:\\.[^'\n]*|[^'\\\n])'`;
-const slashComment = String.raw`\/\*[\s\S]*?(?:\*\/|$)|\/\/.*`;
+// Text that can span lines, where indentation or a comment marker may be content:
+// raw strings, heredocs, sigils, continued lines and unusual line breaks.
+const multiline = /`|"{3}|'{3}|<<|\[=*\[|@\$?"|\br#*"|'\\?"'|~[a-z]|%[a-z]?[({[<|]|\?>|\\\r?$|\r(?!\n)|[\u0085\u2028\u2029]/im;
 
-// Split code into words, symbols and exact strings. Leave out comments and spacing.
-// Keep line breaks and indentation levels where they are part of the syntax.
-function tokens(path, text) {
-  const comment = /\.(?:pyi?|rb|exs?)$/i.test(path) ? '#.*' : /\.lua$/i.test(path) ? '--.*' : slashComment;
-  const literal = /\.rs$/i.test(path) ? rustQuoted : quoted;
-  const layout = /\.(?:pyi?|scala|kts?)$/i.test(path);
-  const pattern = new RegExp(`(?<skip>${comment})|(?<space>\\s+)|${literal}|\\w+|[^\\s\\w]`, 'g');
-  const code = [];
-  const widths = [];
-  let width = 0;
-  for (const match of text.matchAll(pattern)) {
-    const { skip, space } = match.groups;
-    if (space?.includes('\n')) width = space.length - space.lastIndexOf('\n') - 1;
-    if (skip !== undefined || space !== undefined) continue;
-    if (layout && width >= 0) {
-      code.push('\n');
-      widths.push(width);
-      width = -1;
-    }
-    code.push(match[0]);
-  }
-  const levels = [...new Set(widths)].sort((a, b) => a - b);
-  return JSON.stringify([code, widths.map(value => levels.indexOf(value))]);
+function trimEnd(line) {
+  let end = line.length;
+  while (end > 0 && ' \t'.includes(line[end - 1])) end--;
+  return line.slice(0, end);
 }
 
-// sem also reports removed exports, attributes and indentation as non-structural.
-// When in doubt, treat the change as a code change.
+// Remove lines that hold only a comment. Return null when code shares a line with a block comment
+// or when block comments could be nested.
+function withoutComments(rows, marker) {
+  const code = [];
+  let open = false;
+  for (const row of rows) {
+    const block = open || (marker === '//' && row.content.startsWith('/*'));
+    if (!block) {
+      if (!row.content.startsWith(marker)) code.push(row);
+      continue;
+    }
+    const body = open ? row.content : row.content.slice(2);
+    const end = body.indexOf('*/');
+    if (body.includes('/*') || (end >= 0 && end !== body.length - 2)) return null;
+    open = end < 0;
+  }
+  return code;
+}
+
+// Return the code lines, with indentation levels for Python. Return null when the text is ambiguous.
+function codeLines(path, text) {
+  const extension = path.slice(path.lastIndexOf('.')).toLowerCase();
+  if (multiline.test(text) || extension === '.scala') return null;
+  const marker = ['.py', '.pyi', '.rb', '.ex', '.exs'].includes(extension) ? '#' : extension === '.lua' ? '--' : '//';
+  const rows = text.split(/\r?\n/).map(line => {
+    const width = line.search(/[^ \t]/);
+    return { width, indent: line.slice(0, width), content: trimEnd(line.slice(width)) };
+  }).filter(row => row.width >= 0);
+  const code = withoutComments(rows, marker);
+  // An odd quote can open a string that continues on the next line.
+  const quote = ['.rb', '.php', '.ex', '.exs'].includes(extension) ? /["']/g : /"/g;
+  if (!code || code.some(({ content }) => content.replace(/\\./g, '').match(quote)?.length % 2)) return null;
+  const lines = code.map(row => row.content);
+  if (!extension.startsWith('.py')) return JSON.stringify(lines);
+  if (code.some(row => row.indent.includes('\t'))) return null;
+  const levels = [...new Set(code.map(row => row.width))].sort((a, b) => a - b);
+  return JSON.stringify([lines, code.map(row => levels.indexOf(row.width))]);
+}
+
+// sem also reports removed exports, attributes, line breaks and spaces as non-structural.
+// Call a change formatting only when every code line is the same. When in doubt, it is a code change.
 function isFormatting(change, path) {
   const { beforeContent: before, afterContent: after } = change;
-  return change.changeType === 'modified' && change.structuralChange === false &&
-    typeof before === 'string' && typeof after === 'string' && tokens(path, before) === tokens(path, after);
+  if (change.changeType !== 'modified' || change.structuralChange !== false ||
+      typeof before !== 'string' || typeof after !== 'string') return false;
+  const lines = codeLines(path, before);
+  return lines !== null && lines === codeLines(path, after);
 }
 
 function omissions({ excluded, skipped, limited }, binary, hidden) {

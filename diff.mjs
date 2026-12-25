@@ -30,8 +30,8 @@ export function filterFiles(spec = '') {
 // Go defines this marker: https://go.dev/s/generatedcode
 // Look for it only in the comments above the package clause.
 function generatedGo(path, content) {
-  const header = content.match(/^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*/)[0];
-  return /\.go$/i.test(path) && /^\/\/ Code generated .* DO NOT EDIT\.\r?$/m.test(header);
+  const header = content.match(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/)[0];
+  return /\.go$/i.test(path) && /(?:^|\n)\/\/ Code generated [^\n]* DO NOT EDIT\.\r?(?:\n|$)/.test(header);
 }
 
 // Read both versions and build the parser input. Return null for generated code.

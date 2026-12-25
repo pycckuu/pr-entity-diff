@@ -12,8 +12,8 @@ const files = [
     beforeContent: 'def keep(x):\n    return x + 123\n\ndef drop(n):\n    return n / 493\n\ndef same():\n    return 1\n',
     afterContent: 'def keep(x):\n    return x + 124\n\ndef same():\n    return 1\n' },
   { filePath: 'api.ts', oldFilePath: null, status: 'modified',
-    beforeContent: 'export function open() {\n  return 1;\n}\n\nfunction neat(y) {\n  return y*17;\n}\n',
-    afterContent: 'function open() {\n  return 1;\n}\n\nfunction neat(y) {\n  return y * 17;\n}\n' }
+    beforeContent: 'export function open() {\n  return 1;\n}\n\nfunction neat(y) {\n  return y * 17;\n}\n',
+    afterContent: 'function open() {\n  return 1;\n}\n\nfunction neat(y) {\n    return y * 17;\n}\n' }
 ];
 const link = (ref, path, start, end) => `([line ${start}](https://github.com/sample/repo/blob/${ref}/${path}#L${start}-L${end}))`;
 const expected = `## PR Entity Diff

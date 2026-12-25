@@ -44,7 +44,7 @@ GitHub's default event policy blocks `pull_request_target` in public repositorie
 - Renamed type `Item` → `InventoryItem` (line 5)
 - Removed class `LegacyInventory` (line 21 in the previous version)
 
-A change appears under "Formatting and comments" only when the parser sees no structural change and the code is the same without comments and spacing. If the action cannot confirm that, it lists the change as modified.
+A change appears under "Formatting and comments" only when every line of code is the same apart from indentation, blank lines and lines that hold only a comment. Other edits, such as wrapping a line, are listed as modified.
 
 ## Exclude paths
 

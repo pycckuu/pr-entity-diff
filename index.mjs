@@ -6,9 +6,13 @@ import { runSem } from './sem.mjs';
 
 const env = process.env;
 const warn = message => console.log(`::warning::PR Entity Diff: ${message}`);
+const summarize = async text => {
+  if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, text + '\n');
+};
 
 async function main() {
   let stage = 'Read the workflow event';
+  let reported = false;
   try {
     if (env.GITHUB_SERVER_URL !== 'https://github.com' || env.GITHUB_API_URL !== 'https://api.github.com' ||
         !['pull_request', 'pull_request_target'].includes(env.GITHUB_EVENT_NAME)) {
@@ -27,7 +31,8 @@ async function main() {
     stage = 'Format the entity report';
     const report = formatReport(target, input, result);
     stage = 'Write the job summary';
-    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, report + '\n');
+    await summarize(report);
+    reported = true;
     stage = 'Update the pull request comment';
     const marker = commentMarker(env.GITHUB_WORKFLOW_REF, env.GITHUB_JOB);
     const status = await publish(api, target, marker, report);
@@ -41,9 +46,7 @@ async function main() {
     }
     const http = error instanceof HttpError ? ` (HTTP ${error.status})` : '';
     warn(`${stage} failed${http}`);
-    if (env.GITHUB_STEP_SUMMARY) {
-      await appendFile(env.GITHUB_STEP_SUMMARY, `## PR Entity Diff\n\nNo report for this run. ${stage} failed${http}.\n`).catch(() => {});
-    }
+    if (!reported) await summarize(`## PR Entity Diff\n\nNo report for this run. ${stage} failed${http}.`).catch(() => {});
   }
 }
 
