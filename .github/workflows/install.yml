@@ -16,9 +16,4 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      # Test the action from this pull request. Forks get a read-only token here.
-      # Never do this with pull_request_target.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./
+      - uses: pycckuu/pr-entity-diff@v1.1.0
