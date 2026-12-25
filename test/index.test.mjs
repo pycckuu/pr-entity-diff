@@ -40,5 +40,5 @@ test('writes the job summary when the token cannot read or comment on the pull r
 test('names the exclude input when it is invalid', async t => {
   const { stdout, summary } = await run(t, '**/{a,b}.ts');
   assert.match(stdout, /::warning::.*exclude input.* failed/);
-  assert.equal(summary, '');
+  assert.match(summary, /No report for this run\. .*exclude input/);
 });

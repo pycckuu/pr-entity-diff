@@ -44,7 +44,7 @@ GitHub's default event policy blocks `pull_request_target` in public repositorie
 - Renamed type `Item` → `InventoryItem` (line 5)
 - Removed class `LegacyInventory` (line 21 in the previous version)
 
-A change appears under "Formatting and comments" only when the code is the same without comments and spacing. If the action cannot confirm that, it lists the change as modified.
+A change appears under "Formatting and comments" only when the parser sees no structural change and the code is the same without comments and spacing. If the action cannot confirm that, it lists the change as modified.
 
 ## Exclude paths
 
@@ -67,10 +67,11 @@ The action uses GitHub's REST API to compare the PR head with its merge base. It
 
 ## Limits
 
-- GitHub returns at most 300 files. The action analyzes up to 80 file inputs, up to 192 KiB per side and 4 MiB of JSON in total. Each run makes up to 120 source API requests. A report lists up to 160 entries and says how many it left out.
+- GitHub returns at most 300 files. The action analyzes up to 80 file inputs, up to 192 KiB per side and 4 MiB of JSON in total. Each run makes up to 120 source API requests. The parser may use 512 MiB of memory and return 64 MiB of output. A run beyond that has no report, and the warning and job summary say so. A report lists up to 160 entries and says how many it left out.
 - The action reads regular UTF-8 code files. It filters binary files, symlinks, submodules and generic text chunks. The first release covers C, C++, C#, Dart, Elixir, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TypeScript and Zig.
 - Renames follow GitHub's file detection and sem's entity detection. A rename across extensions is analyzed as a removal and an addition. A parser can miss names in incomplete or unsupported syntax.
-- If the pull request changes while the action is running, the old run leaves the comment alone and the new push starts its own run. API, download and parser failures produce a warning so other checks can continue.
+- If the pull request changes while the action is running, the new push starts its own run. The old run checks the head commit just before it writes the comment. The report names the commit it describes.
+- API, download and parser failures produce a warning so other checks can continue.
 
 ## Development
 

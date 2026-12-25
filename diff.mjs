@@ -28,9 +28,31 @@ export function filterFiles(spec = '') {
 }
 
 // Go defines this marker: https://go.dev/s/generatedcode
+// Look for it only in the comments above the package clause.
 function generatedGo(path, content) {
-  return /\.go$/i.test(path) &&
-    /^\/\/ Code generated .* DO NOT EDIT\.\r?$/m.test(content.split(/^package\s/m, 1)[0]);
+  const header = content.match(/^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)*/)[0];
+  return /\.go$/i.test(path) && /^\/\/ Code generated .* DO NOT EDIT\.\r?$/m.test(header);
+}
+
+// Read both versions and build the parser input. Return null for generated code.
+async function fileChanges(read, before, after) {
+  const beforeContent = before ? await read(before.ref, before.path) : null;
+  const afterContent = after ? await read(after.ref, after.path) : null;
+  if ([[before, beforeContent], [after, afterContent]]
+    .every(([side, content]) => !side || generatedGo(side.path, content))) return null;
+  if (!before) return [{ filePath: after.path, status: 'added', oldFilePath: null, beforeContent, afterContent }];
+  if (!after) return [{ filePath: before.path, status: 'deleted', oldFilePath: null, beforeContent, afterContent }];
+  if (before.path === after.path) {
+    return [{ filePath: after.path, status: 'modified', oldFilePath: null, beforeContent, afterContent }];
+  }
+  // Parse both languages at their own paths when a rename changes the extension.
+  if (posix.extname(before.path) !== posix.extname(after.path)) {
+    return [
+      { filePath: before.path, status: 'deleted', beforeContent, afterContent: null },
+      { filePath: after.path, status: 'added', beforeContent: null, afterContent }
+    ];
+  }
+  return [{ filePath: after.path, status: 'renamed', oldFilePath: before.path, beforeContent, afterContent }];
 }
 
 class SkippedFile extends Error {}
@@ -123,21 +145,11 @@ export async function collect(api, target, include = filterFiles()) {
       continue;
     }
     try {
-      const beforeContent = before ? await read(merge, old) : null;
-      const afterContent = after ? await read(head, path) : null;
-      if ((!before || generatedGo(old, beforeContent)) && (!after || generatedGo(path, afterContent))) {
+      const changes = await fileChanges(read, before && { ref: merge, path: old }, after && { ref: head, path });
+      if (!changes) {
         stats.excluded++;
         continue;
       }
-      const status = !before ? 'added' : !after ? 'deleted' : renamed ? 'renamed' : 'modified';
-      // Parse both languages at their own paths when a rename changes the extension.
-      const changes = status === 'renamed' && posix.extname(old) !== posix.extname(path) ? [
-        { filePath: old, status: 'deleted', beforeContent, afterContent: null },
-        { filePath: path, status: 'added', beforeContent: null, afterContent }
-      ] : [
-        { filePath: after ? path : old, status, oldFilePath: status === 'renamed' ? old : null,
-          beforeContent, afterContent }
-      ];
       const bytes = Buffer.byteLength(JSON.stringify(changes)) - 1;
       if (files.length + changes.length > MAX_FILES || inputBytes + bytes > MAX_INPUT_BYTES) {
         stats.limited++;

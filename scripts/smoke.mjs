@@ -39,6 +39,12 @@ Head \` ${head.slice(0, 12)} \` · 3 named changes · 1 formatting or comment ch
 `;
 assert.equal(formatReport({ repo: 'sample/repo', number: 1, head }, { files, merge, stats }, await runSem(files)), expected);
 
+// About 29 MiB of parser output. The report must survive and count every entity.
+const many = Array.from({ length: 80 }, (_, file) => ({ filePath: `m${file}.py`, oldFilePath: null, status: 'added',
+  beforeContent: null, afterContent: Array.from({ length: 1000 }, (_, i) => `def f${i}(): return ${i}\n`).join('') }));
+assert.match(formatReport({ repo: 'sample/repo', number: 1, head }, { files: many, merge, stats }, await runSem(many)),
+  /showing 160 of 80000 entries/);
+
 const [platform] = CHECKSUMS[process.arch];
 CHECKSUMS[process.arch] = [platform, '0'.repeat(64)];
 await assert.rejects(runSem(files), /checksum mismatch/);

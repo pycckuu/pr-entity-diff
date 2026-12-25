@@ -41,6 +41,9 @@ async function main() {
     }
     const http = error instanceof HttpError ? ` (HTTP ${error.status})` : '';
     warn(`${stage} failed${http}`);
+    if (env.GITHUB_STEP_SUMMARY) {
+      await appendFile(env.GITHUB_STEP_SUMMARY, `## PR Entity Diff\n\nNo report for this run. ${stage} failed${http}.\n`).catch(() => {});
+    }
   }
 }
 

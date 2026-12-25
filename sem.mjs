@@ -35,7 +35,7 @@ function execute(command, args, options, input) {
 }
 
 // sem drops or relabels entities when a file is renamed. Compare both versions under the new path.
-export function semInput(files) {
+function semInput(files) {
   return JSON.stringify(files.map(file => file.status === 'renamed'
     ? { ...file, status: 'modified', oldFilePath: null } : file));
 }

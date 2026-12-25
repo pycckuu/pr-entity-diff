@@ -28,21 +28,51 @@ function lineLink(target, ref, path, start, end) {
   return ` ([line ${start}](https://github.com/${target.repo}/blob/${ref}/${encodePath(path)}#L${start}${range}))`;
 }
 
+const strings = String.raw`"{3}[\s\S]*?(?:"{3}|$)|'{3}[\s\S]*?(?:'{3}|$)|"(?:\\[\s\S]|[^"\\])*"?|\`(?:\\[\s\S]|[^\`\\])*\`?|`;
+const quoted = strings + String.raw`'(?:\\.|[^'\\\n])*'?`;
+const rustQuoted = String.raw`\b[bc]?r(?<hash>#*)"[\s\S]*?(?:"\k<hash>|$)|` + strings + String.raw`'(?:\\.[^'\n]*|[^'\\\n])'`;
+const slashComment = String.raw`\/\*[\s\S]*?(?:\*\/|$)|\/\/.*`;
+
+// Split code into words, symbols and exact strings. Leave out comments and spacing.
+// Keep line breaks and indentation levels where they are part of the syntax.
+function tokens(path, text) {
+  const comment = /\.(?:pyi?|rb|exs?)$/i.test(path) ? '#.*' : /\.lua$/i.test(path) ? '--.*' : slashComment;
+  const literal = /\.rs$/i.test(path) ? rustQuoted : quoted;
+  const layout = /\.(?:pyi?|scala|kts?)$/i.test(path);
+  const pattern = new RegExp(`(?<skip>${comment})|(?<space>\\s+)|${literal}|\\w+|[^\\s\\w]`, 'g');
+  const code = [];
+  const widths = [];
+  let width = 0;
+  for (const match of text.matchAll(pattern)) {
+    const { skip, space } = match.groups;
+    if (space?.includes('\n')) width = space.length - space.lastIndexOf('\n') - 1;
+    if (skip !== undefined || space !== undefined) continue;
+    if (layout && width >= 0) {
+      code.push('\n');
+      widths.push(width);
+      width = -1;
+    }
+    code.push(match[0]);
+  }
+  const levels = [...new Set(widths)].sort((a, b) => a - b);
+  return JSON.stringify([code, widths.map(value => levels.indexOf(value))]);
+}
+
 // sem also reports removed exports, attributes and indentation as non-structural.
-// Call a change formatting only when the code matches without comments and spacing.
-function sameCode(path, before, after) {
-  if (typeof before !== 'string' || typeof after !== 'string') return false;
-  const comments = /\.(?:pyi?|rb|exs?)$/i.test(path) ? /#.*/g
-    : /\.lua$/i.test(path) ? /--.*/g : /\/\*[\s\S]*?(?:\*\/|$)|\/\/.*/g;
-  const indented = /\.(?:pyi?|scala)$/i.test(path);
-  const normalize = text => {
-    const lines = text.replace(comments, '').split('\n').filter(line => line.trim());
-    const widths = indented ? lines.map(line => line.search(/\S/)) : [];
-    const levels = [...new Set(widths)].sort((a, b) => a - b);
-    const code = lines.join('\n').trim().replace(/\s+/g, ' ').replace(/(?<!\w) | (?!\w)/g, '');
-    return widths.map(width => levels.indexOf(width)).join() + '\n' + code;
-  };
-  return normalize(before) === normalize(after);
+// When in doubt, treat the change as a code change.
+function isFormatting(change, path) {
+  const { beforeContent: before, afterContent: after } = change;
+  return change.changeType === 'modified' && change.structuralChange === false &&
+    typeof before === 'string' && typeof after === 'string' && tokens(path, before) === tokens(path, after);
+}
+
+function omissions({ excluded, skipped, limited }, binary, hidden) {
+  const notes = [];
+  if (excluded) notes.push(countOf(excluded, 'filtered or unsupported file'));
+  if (skipped + binary) notes.push(countOf(skipped + binary, 'unavailable or non-text file'));
+  if (limited) notes.push(`${countOf(limited, 'file')} beyond the processing limits`);
+  if (hidden) notes.push(`${countOf(hidden, 'change')} outside named entities`);
+  return notes.length ? `\nOmitted: ${notes.join('; ')}.\n` : '';
 }
 
 export function formatReport(target, input, result) {
@@ -63,8 +93,7 @@ export function formatReport(target, input, result) {
     }
     const renamed = typeof change.oldEntityName === 'string' && change.oldEntityName &&
       change.oldEntityName !== change.entityName;
-    const textOnly = !renamed && change.changeType === 'modified' && change.structuralChange === false &&
-      sameCode(file.filePath, change.beforeContent, change.afterContent);
+    const textOnly = !renamed && isFormatting(change, file.filePath);
     const removed = change.changeType === 'deleted';
     const path = removed ? (file.oldFilePath ?? file.filePath) : file.filePath;
     const link = lineLink(target, removed ? input.merge : target.head, path,
@@ -96,14 +125,8 @@ export function formatReport(target, input, result) {
       }
     }
   }
-  const { excluded, skipped, limited, fileListCapped } = input.stats;
-  const notes = [];
-  if (excluded) notes.push(`${countOf(excluded, 'filtered or unsupported file')}`);
-  if (skipped || result.binaryChanges.length) notes.push(`${countOf(skipped + result.binaryChanges.length, 'unavailable or non-text file')}`);
-  if (limited) notes.push(`${countOf(limited, 'file')} beyond the processing limits`);
-  if (hidden) notes.push(`${countOf(hidden, 'change')} outside named entities`);
-  if (notes.length) body += `\nOmitted: ${notes.join('; ')}.\n`;
-  if (fileListCapped) body += '\nGitHub returned its maximum of 300 files. Additional files may be missing.\n';
+  body += omissions(input.stats, result.binaryChanges.length, hidden);
+  if (input.stats.fileListCapped) body += '\nGitHub returned its maximum of 300 files. Additional files may be missing.\n';
   if (shown < named + cosmetic) body += `\nReport limit: showing ${shown} of ${named + cosmetic} entries.\n`;
   return body;
 }
