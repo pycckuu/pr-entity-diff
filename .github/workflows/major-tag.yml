@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version that the major tag must point to, such as v1.1.0. Use an older one to roll back.
+        description: Released version that the major tag must point to, such as v1.1.0.
         required: true
 
 permissions:
@@ -46,7 +46,12 @@ jobs:
           fi
           sha="$(gh api "$api/commits/tags/$TAG" --jq .sha)"
           if gh api "$api/git/ref/tags/$major" --silent; then
-            gh api -X PATCH "$api/git/refs/tags/$major" -f sha="$sha" -F force=true --silent
+            # GitHub refuses this token when the version has other workflow files than main.
+            # That is normal for a rollback, which a maintainer does with their own access.
+            if ! gh api -X PATCH "$api/git/refs/tags/$major" -f sha="$sha" -F force=true --silent; then
+              echo "::error::$major did not move. Run: git push --force origin $sha:refs/tags/$major"
+              exit 1
+            fi
           else
             gh api -X POST "$api/git/refs" -f ref="refs/tags/$major" -f sha="$sha" --silent
           fi
