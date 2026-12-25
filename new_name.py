@@ -1,9 +1,5 @@
 def keep(x):
-    return x + 1
-
-
-def drop(n):
-    return n / 4
+    return x + 2
 
 
 def same():
@@ -13,3 +9,7 @@ def same():
 class Store:
     def load(self):
         return [1, 2, 3]
+
+
+def fresh():
+    return None
