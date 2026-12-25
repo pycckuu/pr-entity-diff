@@ -11,6 +11,15 @@ inputs:
   exclude:
     description: Extra glob patterns to skip, one per line.
     required: false
+  view:
+    description: "What the comment shows: short, standard, full or list."
+    default: standard
+  sections:
+    description: "Your own set in place of a view: signatures, callers, code, complexity, affected-tests, tests."
+    required: false
+  empty-comment:
+    description: "Create a comment even when there is nothing to list: true or false."
+    default: "false"
 runs:
   using: node24
   main: index.mjs

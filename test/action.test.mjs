@@ -116,7 +116,7 @@ test('discloses missing files and bounds a large PR', async () => {
   const changes = result.files.flatMap(file => [1, 2, 3].map(line => ({
     filePath: file.filePath, entityName: 'item', changeType: 'added', entityType: 'function', startLine: line
   })));
-  const report = formatReport(target, result, { changes, binaryChanges: [] });
+  const { body: report } = formatReport(target, result, { changes, binaryChanges: [] });
   assert.match(report, /showing 160 of 240/);
   assert.match(report, /maximum of 300 files/);
   assert.match(report, /220 files beyond the processing limits/);
@@ -155,7 +155,7 @@ test('renders names as literals and builds safe source links', () => {
   const input = {
     merge, stats, files: [{ filePath: path, oldFilePath: 'prev.ts' }, { filePath: 'gone.ts' }]
   };
-  const report = formatReport(target, input, { binaryChanges: [], changes: [
+  const { body: report } = formatReport(target, input, { binaryChanges: [], changes: [
     { filePath: path, entityName: 'new\n`![a](x)<img>@someone\u202e', changeType: 'moved',
       oldEntityName: 'old', entityType: 'function', startLine: 10, endLine: 12 },
     { filePath: 'gone.ts', entityName: 'gone', changeType: 'deleted', entityType: 'class', oldStartLine: 3 },
@@ -172,7 +172,7 @@ test('renders names as literals and builds safe source links', () => {
 
 test('groups a renamed file under both paths and links removals to the old one', () => {
   const file = { filePath: 'new.py', oldFilePath: 'old.py' };
-  const report = formatReport(target, { merge, stats, files: [file] }, { binaryChanges: [], changes: [
+  const { body: report } = formatReport(target, { merge, stats, files: [file] }, { binaryChanges: [], changes: [
     { filePath: 'new.py', entityName: 'drop', changeType: 'deleted', entityType: 'function', oldStartLine: 4 }
   ] });
   assert.match(report, /old\.py.* → .*new\.py/);
@@ -181,7 +181,7 @@ test('groups a renamed file under both paths and links removals to the old one',
 
 test('lists a change as formatting only when the code is the same', () => {
   const check = (section, path, beforeContent, afterContent, structuralChange = false) => {
-    const report = formatReport(target, { merge, stats, files: [{ filePath: path }] }, { binaryChanges: [], changes: [
+    const { body: report } = formatReport(target, { merge, stats, files: [{ filePath: path }] }, { binaryChanges: [], changes: [
       { filePath: path, entityName: 'f', entityType: 'function', changeType: 'modified', structuralChange,
         beforeContent, afterContent }
     ] });
@@ -248,6 +248,10 @@ test('only updates its own bot comment and checks the current PR head', async ()
     ['POST ' + comments]: ({ body }) => assert.equal(body, marker + '\nreport')
   });
   assert.equal(await publish(create, target, marker, 'report'), 'created');
+  const quiet = comments => mock({ [`/repos/sample/repo/issues/12/comments?per_page=100&page=1`]: comments,
+    '/repos/sample/repo/pulls/12': open, 'PATCH /repos/sample/repo/issues/comments/33': () => {} });
+  assert.equal(await publish(quiet([human]), target, marker, 'report', false), 'empty');
+  assert.equal(await publish(quiet([human, good]), target, marker, 'report', false), 'updated');
 });
 
 test('rejects a bad sem archive checksum', () => {

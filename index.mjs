@@ -1,7 +1,8 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import { collect, filterFiles } from './diff.mjs';
 import { commentMarker, github, HttpError, publish, snapshot } from './github.mjs';
-import { formatReport } from './report.mjs';
+import { FOOTER, formatReport } from './report.mjs';
+import { formatReview, readOptions } from './review.mjs';
 import { runSem } from './sem.mjs';
 
 const env = process.env;
@@ -24,18 +25,25 @@ async function main() {
     const api = github(env['INPUT_GITHUB-TOKEN']);
     stage = 'Read the exclude input (see Exclude paths in the README)';
     const include = filterFiles(env.INPUT_EXCLUDE);
+    stage = 'Read the view, sections and empty-comment inputs (see Choose a view in the README)';
+    const view = readOptions(env.INPUT_VIEW, env.INPUT_SECTIONS, env['INPUT_EMPTY-COMMENT']);
     stage = 'Collect changed files';
     const input = await collect(api, target, include);
     stage = 'Run sem in Docker (check Linux, Docker, the pinned download and processing limits)';
-    const result = await runSem(input.files);
+    const result = await runSem(input.files, (view.certificate || view.complexity) && {
+      url: `https://github.com/${target.repo}.git`, token: env['INPUT_GITHUB-TOKEN'],
+      base: input.merge, head: target.head, certificate: view.certificate, complexity: view.complexity
+    });
     stage = 'Format the entity report';
-    const report = formatReport(target, input, result);
+    const { body, empty } = view.list ? formatReport(target, input, result)
+      : formatReview(target, input, result, view, include);
+    const report = body + FOOTER;
     stage = 'Write the job summary';
     await summarize(report);
     reported = true;
     stage = 'Update the pull request comment';
     const marker = commentMarker(env.GITHUB_WORKFLOW_REF, env.GITHUB_JOB);
-    const status = await publish(api, target, marker, report);
+    const status = await publish(api, target, marker, report, !empty || view.emptyComment);
     if (status === 'stale') warn('Skipped comment because the pull request changed or closed');
     if (status === 'comment-limit') warn('Comment search limit reached. See the job summary');
   } catch (error) {
@@ -46,7 +54,7 @@ async function main() {
     }
     const http = error instanceof HttpError ? ` (HTTP ${error.status})` : '';
     warn(`${stage} failed${http}`);
-    if (!reported) await summarize(`## PR Entity Diff\n\nNo report for this run. ${stage} failed${http}.`).catch(() => {});
+    if (!reported) await summarize(`## PR Entity Diff\n\nNo report for this run. ${stage} failed${http}.\n${FOOTER}`).catch(() => {});
   }
 }
 

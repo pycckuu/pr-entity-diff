@@ -1,18 +1,25 @@
+export const FOOTER = '\n<sub>Made by [PR Entity Diff](https://github.com/marketplace/actions/pr-entity-diff), ' +
+  'a free GitHub Action. Analysis by [sem](https://github.com/Ataraxy-Labs/sem).</sub>\n';
+
 const labels = new Map([
   ['added', 'Added'], ['modified', 'Modified'], ['deleted', 'Removed'],
   ['renamed', 'Renamed'], ['moved', 'Moved'], ['reordered', 'Reordered']
 ]);
 const placeholders = new Set(['chunk', 'orphan', 'module-level', 'binary', 'file', 'text']);
-const MAX_ROWS = 160;
-const MAX_REPORT_BYTES = 56_000;
+export const MAX_ROWS = 160;
+export const MAX_REPORT_BYTES = 56_000;
 
-function countOf(value, label) {
+export function countOf(value, label) {
   return `${value} ${label}${value === 1 ? '' : 's'}`;
 }
 
-function literal(value) {
-  const clean = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '�')
-    .replaceAll('`', 'ˋ').replaceAll('@', '＠');
+// Text that cannot end a code span or a code block, or mention a user.
+export function plain(value) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '�').replaceAll('`', 'ˋ').replaceAll('@', '＠');
+}
+
+export function literal(value) {
+  const clean = plain(value);
   const short = clean.length > 200 ? clean.slice(0, 199).toWellFormed() + '…' : clean;
   return '` ' + short + ' `';
 }
@@ -22,10 +29,11 @@ function encodePath(path) {
     .replace(/[!'()*]/g, character => '%' + character.charCodeAt(0).toString(16))).join('/');
 }
 
-function lineLink(target, ref, path, start, end) {
-  if (!Number.isSafeInteger(start) || start < 1) return '';
-  const range = Number.isSafeInteger(end) && end > start ? `-L${end}` : '';
-  return ` ([line ${start}](https://github.com/${target.repo}/blob/${ref}/${encodePath(path)}#L${start}${range}))`;
+export const isLine = value => Number.isSafeInteger(value) && value > 0;
+
+export function sourceUrl(target, ref, path, start, end) {
+  const range = isLine(end) && end > start ? `-L${end}` : '';
+  return `https://github.com/${target.repo}/blob/${ref}/${encodePath(path)}` + (isLine(start) ? `#L${start}${range}` : '');
 }
 
 // Text that can span lines, where indentation or a comment marker may be content:
@@ -79,7 +87,7 @@ function isFormatting(change, path) {
   return lines !== null && lines === codeLines(path, after);
 }
 
-function omissions({ excluded, skipped, limited }, binary, hidden) {
+export function omissions({ excluded, skipped, limited }, binary, hidden) {
   const notes = [];
   if (excluded) notes.push(countOf(excluded, 'filtered or unsupported file'));
   if (skipped + binary) notes.push(countOf(skipped + binary, 'unavailable or non-text file'));
@@ -88,15 +96,14 @@ function omissions({ excluded, skipped, limited }, binary, hidden) {
   return notes.length ? `\nOmitted: ${notes.join('; ')}.\n` : '';
 }
 
-export function formatReport(target, input, result) {
+// Keep changes to named entities, with what a report needs to print them.
+export function namedChanges(target, input, result) {
   if (!Array.isArray(result.changes) || !Array.isArray(result.binaryChanges)) {
     throw new Error('Invalid sem report');
   }
   const paths = new Map(input.files.map(file => [file.filePath, file]));
-  const groups = [new Map(), new Map()];
+  const named = [];
   let hidden = 0;
-  let named = 0;
-  let cosmetic = 0;
   for (const change of result.changes) {
     const file = paths.get(change.filePath);
     if (!file || !labels.has(change.changeType) || typeof change.entityName !== 'string' ||
@@ -106,21 +113,38 @@ export function formatReport(target, input, result) {
     }
     const renamed = typeof change.oldEntityName === 'string' && change.oldEntityName &&
       change.oldEntityName !== change.entityName;
-    const textOnly = !renamed && isFormatting(change, file.filePath);
     const removed = change.changeType === 'deleted';
     const path = removed ? (file.oldFilePath ?? file.filePath) : file.filePath;
-    const link = lineLink(target, removed ? input.merge : target.head, path,
-      removed ? (change.oldStartLine ?? change.startLine) : change.startLine,
-      removed ? (change.oldEndLine ?? change.endLine) : change.endLine);
-    const label = renamed ? 'Renamed' : labels.get(change.changeType);
-    const name = renamed ? literal(change.oldEntityName) + ' → ' + literal(change.entityName) : literal(change.entityName);
-    const row = `- ${label} ${literal(change.entityType)} ${name}${link}\n`;
+    const line = removed ? (change.oldStartLine ?? change.startLine) : change.startLine;
+    named.push({
+      change, file, path, line, removed,
+      url: sourceUrl(target, removed ? input.merge : target.head, path, line,
+        removed ? (change.oldEndLine ?? change.endLine) : change.endLine),
+      label: renamed ? 'Renamed' : labels.get(change.changeType),
+      oldName: renamed ? change.oldEntityName : '',
+      textOnly: !renamed && isFormatting(change, file.filePath)
+    });
+  }
+  return { named, hidden };
+}
+
+export function fileHeading(file) {
+  return (file.oldFilePath ? literal(file.oldFilePath) + ' → ' : '') + literal(file.filePath);
+}
+
+export function formatReport(target, input, result) {
+  const { named: changes, hidden } = namedChanges(target, input, result);
+  const groups = [new Map(), new Map()];
+  let cosmetic = 0;
+  for (const { change, file, line, url, label, oldName, textOnly } of changes) {
+    const link = isLine(line) ? ` ([line ${line}](${url}))` : '';
+    const name = (oldName ? literal(oldName) + ' → ' : '') + literal(change.entityName);
     const group = groups[Number(textOnly)];
     if (!group.has(file)) group.set(file, []);
-    group.get(file).push(row);
+    group.get(file).push(`- ${label} ${literal(change.entityType)} ${name}${link}\n`);
     if (textOnly) cosmetic++;
-    else named++;
   }
+  const named = changes.length - cosmetic;
   let body = `## PR Entity Diff\n\nHead ${literal(target.head.slice(0, 12))} · ${countOf(named, 'named change')} · ${countOf(cosmetic, 'formatting or comment change')}\n`;
   if (!named && !cosmetic) body += '\nNo changes to named entities found in the files analyzed.\n';
   let shown = 0;
@@ -128,8 +152,7 @@ export function formatReport(target, input, result) {
     if (!group.size) continue;
     body += index === 0 ? '\n### Named changes\n' : '\n### Formatting and comments\n';
     for (const [file, rows] of group) {
-      let heading = '\n' + (file.oldFilePath ? literal(file.oldFilePath) + ' → ' : '') +
-        literal(file.filePath) + '\n\n';
+      let heading = `\n${fileHeading(file)}\n\n`;
       for (const row of rows) {
         if (shown >= MAX_ROWS || Buffer.byteLength(body + heading + row) > MAX_REPORT_BYTES) break;
         body += heading + row;
@@ -141,5 +164,5 @@ export function formatReport(target, input, result) {
   body += omissions(input.stats, result.binaryChanges.length, hidden);
   if (input.stats.fileListCapped) body += '\nGitHub returned its maximum of 300 files. Additional files may be missing.\n';
   if (shown < named + cosmetic) body += `\nReport limit: showing ${shown} of ${named + cosmetic} entries.\n`;
-  return body;
+  return { body, empty: !changes.length };
 }

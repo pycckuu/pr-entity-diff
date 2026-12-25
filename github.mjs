@@ -72,7 +72,7 @@ export function commentMarker(workflowRef = '', job = '') {
 
 export const BOT_ID = 41898282;
 
-export async function publish(api, target, marker, report) {
+export async function publish(api, target, marker, report, create = true) {
   const { repo, number } = target;
   let owned;
   for (let page = 1; page <= 20; page++) {
@@ -84,6 +84,7 @@ export async function publish(api, target, marker, report) {
     if (owned || comments.length < 100) break;
     if (page === 20) return 'comment-limit';
   }
+  if (!owned && !create) return 'empty';
   if (!isCurrent(await api(`/repos/${repo}/pulls/${number}`), target)) return 'stale';
   const body = marker + '\n' + report;
   if (owned?.body === body) return 'unchanged';
