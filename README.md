@@ -25,8 +25,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: pycckuu/pr-entity-diff@v1.1.0
+      - uses: pycckuu/pr-entity-diff@v1
 ```
+
+The `v1` tag moves to each new v1 release after its tests pass, so updates arrive without a change in your repository. To choose updates yourself, use a full version such as `v1.1.0`.
 
 Use a GitHub-hosted Linux x64 or arm64 runner with Docker. The action uses the repository's `GITHUB_TOKEN`. It reads files with `contents: read` and writes the comment with `pull-requests: write`. Keep the default token: the action recognizes only comments from `github-actions`, so another token adds a new comment on every run.
 

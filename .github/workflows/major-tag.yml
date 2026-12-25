@@ -1,0 +1,53 @@
+name: Major tag
+# Workflows that use pycckuu/pr-entity-diff@v1 get each new v1 release from here.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version that the major tag must point to, such as v1.1.0. Use an older one to roll back.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: refs/tags/${{ inputs.tag || github.event.release.tag_name }}
+  move:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The tag must look like v1.2.3"
+            exit 1
+          fi
+          major="${TAG%%.*}"
+          api="repos/$GITHUB_REPOSITORY"
+          # A late fix for an older version must not move the major tag back.
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            newest="$(gh api --paginate "$api/releases" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' \
+              | grep -E "^$major\.[0-9]+\.[0-9]+$" | sort -V | tail -n 1)"
+            if [[ "$newest" != "$TAG" ]]; then
+              echo "::notice::$major stays on $newest"
+              exit 0
+            fi
+          fi
+          sha="$(gh api "$api/commits/tags/$TAG" --jq .sha)"
+          if gh api "$api/git/ref/tags/$major" --silent; then
+            gh api -X PATCH "$api/git/refs/tags/$major" -f sha="$sha" -F force=true --silent
+          else
+            gh api -X POST "$api/git/refs" -f ref="refs/tags/$major" -f sha="$sha" --silent
+          fi
+          echo "$major now points to $TAG ($sha)" >> "$GITHUB_STEP_SUMMARY"
