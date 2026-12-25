@@ -29,8 +29,8 @@ function lineLink(target, ref, path, start, end) {
 }
 
 // Text that can span lines, where indentation or a comment marker may be content:
-// raw strings, heredocs, sigils, continued lines and unusual line breaks.
-const multiline = /`|"{3}|'{3}|<<|\[=*\[|@\$?"|\br#*"|'\\?"'|~[a-z]|%[a-z]?[({[<|]|\?>|\\\r?$|\r(?!\n)|[\u0085\u2028\u2029]/im;
+// raw strings, heredocs, sigils, continued lines, Unicode escapes and unusual line breaks.
+const multiline = /`|"{3}|'{3}|<<|\[=*\[|@\$?"|\b[bc]?r#*"|'\\?"'|~[a-z]|%[a-z]?[({[<|]|\?>|\\[ \t]*\r?$|\\u|\u0085/im;
 
 function trimEnd(line) {
   let end = line.length;
@@ -38,43 +38,35 @@ function trimEnd(line) {
   return line.slice(0, end);
 }
 
-// Remove lines that hold only a comment. Return null when code shares a line with a block comment
-// or when block comments could be nested.
-function withoutComments(rows, marker) {
-  const code = [];
-  let open = false;
-  for (const row of rows) {
-    const block = open || (marker === '//' && row.content.startsWith('/*'));
-    if (!block) {
-      if (!row.content.startsWith(marker)) code.push(row);
-      continue;
-    }
-    const body = open ? row.content : row.content.slice(2);
-    const end = body.indexOf('*/');
-    if (body.includes('/*') || (end >= 0 && end !== body.length - 2)) return null;
-    open = end < 0;
-  }
-  return code;
+const hashComments = new Set(['.py', '.pyi', '.rb', '.ex', '.exs']);
+const singleQuoted = new Set(['.rb', '.php', '.ex', '.exs']);
+
+// Remove lines that hold only a comment. Leave a block comment that shares a line with code or contains another.
+function withoutComments(extension, text) {
+  if (hashComments.has(extension)) return text.replace(/^#.*/gm, '');
+  if (extension === '.lua') return text.replace(/^--.*/gm, '');
+  return text.replace(/^(?:\/\/.*|\/\*(?:(?!\*\/|\/\*)[\s\S])*\*\/)$/gm, '');
 }
 
-// Return the code lines, with indentation levels for Python. Return null when the text is ambiguous.
+function isAmbiguous(extension, text) {
+  if (multiline.test(text) || extension === '.scala') return true;
+  // A line of JSX text can look like a comment.
+  return /^\.(?:[cm]?jsx?|tsx|es6)$/.test(extension) && /<\/|\/>/.test(text) && /^[ \t]*\/[/*]/m.test(text);
+}
+
+// Return the code lines. Return null when the text is ambiguous.
 function codeLines(path, text) {
   const extension = path.slice(path.lastIndexOf('.')).toLowerCase();
-  if (multiline.test(text) || extension === '.scala') return null;
-  const marker = ['.py', '.pyi', '.rb', '.ex', '.exs'].includes(extension) ? '#' : extension === '.lua' ? '--' : '//';
-  const rows = text.split(/\r?\n/).map(line => {
-    const width = line.search(/[^ \t]/);
-    return { width, indent: line.slice(0, width), content: trimEnd(line.slice(width)) };
-  }).filter(row => row.width >= 0);
-  const code = withoutComments(rows, marker);
+  if (isAmbiguous(extension, text)) return null;
+  const lines = text.split(/\r?\n/).map(trimEnd);
+  const code = withoutComments(extension, lines.map(line => line.slice(Math.max(0, line.search(/[^ \t]/)))).join('\n'))
+    .split('\n').filter(Boolean);
   // An odd quote can open a string that continues on the next line.
-  const quote = ['.rb', '.php', '.ex', '.exs'].includes(extension) ? /["']/g : /"/g;
-  if (!code || code.some(({ content }) => content.replace(/\\./g, '').match(quote)?.length % 2)) return null;
-  const lines = code.map(row => row.content);
-  if (!extension.startsWith('.py')) return JSON.stringify(lines);
-  if (code.some(row => row.indent.includes('\t'))) return null;
-  const levels = [...new Set(code.map(row => row.width))].sort((a, b) => a - b);
-  return JSON.stringify([lines, code.map(row => levels.indexOf(row.width))]);
+  const odd = (line, quote) => line.replace(/\\./g, '').split(quote).length % 2 === 0;
+  if (code.some(line => odd(line, '"') || (singleQuoted.has(extension) && odd(line, "'")))) return null;
+  if (!hashComments.has(extension) && extension !== '.lua' && code.some(line => /\/\*|\*\//.test(line))) return null;
+  // Indentation is code in Python.
+  return JSON.stringify(extension.startsWith('.py') ? lines.filter(line => line && !/^[ \t]*#/.test(line)) : code);
 }
 
 // sem also reports removed exports, attributes, line breaks and spaces as non-structural.

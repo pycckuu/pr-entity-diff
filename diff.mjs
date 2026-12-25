@@ -31,7 +31,7 @@ export function filterFiles(spec = '') {
 // Look for it only in the comments above the package clause.
 function generatedGo(path, content) {
   const header = content.match(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/)[0];
-  return /\.go$/i.test(path) && /(?:^|\n)\/\/ Code generated [^\n]* DO NOT EDIT\.\r?(?:\n|$)/.test(header);
+  return /\.go$/i.test(path) && /(?:^\uFEFF?|\n)\/\/ Code generated [^\n]* DO NOT EDIT\.\r?(?:\n|$)/.test(header);
 }
 
 // Read both versions and build the parser input. Return null for generated code.
